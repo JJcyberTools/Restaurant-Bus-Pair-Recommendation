@@ -41,7 +41,13 @@ st.markdown(
 .tl{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin:6px 0}
 .chip{padding:3px 10px;border-radius:8px;background:#8881;border:1px solid #8883;font-size:.9rem}
 .chip.bus{background:rgba(9,105,218,.12);border-color:rgba(9,105,218,.4)}
+.chip.wait{background:transparent;border-style:dashed;border-color:#8888}
 .arrow{opacity:.5}
+.src{margin:4px 0 8px}
+.src a{display:inline-block;padding:3px 12px;margin-right:8px;border-radius:8px;font-size:.9rem;
+  font-weight:600;color:inherit !important;text-decoration:none !important;
+  background:rgba(47,129,247,.18);border:1px solid #2f81f7}
+.src a:hover{background:rgba(47,129,247,.35)}
 </style>
 """,
     unsafe_allow_html=True,
@@ -75,6 +81,8 @@ def safe_url(url):
 def timeline_html(route):
     parts = []
     for s in route["sections"]:
+        if s["wait_min"]:
+            parts.append(f'<span class="chip wait">⏳ 候車 {s["wait_min"]} 分</span>')
         if s["type"] == "bus":
             parts.append(f'<span class="chip bus">🚌 {esc(s["bus"] or "公車")} · {s["minutes"]} 分</span>')
         else:
@@ -115,8 +123,10 @@ def render_sources(sources):
         url = safe_url(s.get("video"))
         how = s.get("transcript_source") or "來源未標示"
         when = s.get("published_at") or "發布時間未知"
-        link = f"[看原影片 {i}]({url})" if url else f"影片 {i}"
-        st.caption(f"{link} · {how} · {when}")
+        link = (f'<a href="{esc(url)}" target="_blank" rel="noopener noreferrer">▶ 看原影片 {i}</a>'
+                if url else f"影片 {i} · ")
+        st.markdown(f'<div class="src">{link}<span class="meta">{esc(how)} · {esc(when)}</span></div>',
+                    unsafe_allow_html=True)
 
 
 def render_item(item, rank=None, compact=False):
@@ -247,9 +257,6 @@ def build_query():
     errors = []
     st.subheader("① 你想怎麼吃？")
     context = st.pills("情境", CONTEXTS, default=d["context"], selection_mode="single")
-    note = st.text_input("補充偏好（選填）", placeholder="例如：想要有包廂")
-    if note:
-        st.caption("目前後端只用上面的情境標籤，補充偏好尚未送出。")
 
     st.subheader("② 從哪裡出發？")
     lat, lng, place = origin_picker()
@@ -280,7 +287,6 @@ def build_query():
 
     query = {
         "context": context,
-        "context_note": note or None,
         "origin": {"lat": lat, "lng": lng, "label": place},
         "depart": datetime.combine(day, tm).strftime("%Y-%m-%dT%H:%M"),
         "budget": {"amount": amount, "unit": "per_person" if unit_label == "每人" else "group",
@@ -345,7 +351,10 @@ def main():
         query, errors = build_query()
         submitted = st.button("開始推薦", use_container_width=True, type="primary")
     with right:
+        # 影響結果的所有輸入；用來判斷畫面上的結果是否已經過時
+        inputs = (query, source, scenario, base_url, offline)
         if submitted:
+            st.session_state["result_inputs"] = inputs
             if source == "api" and not offline and datetime.fromisoformat(query["depart"]) <= datetime.now():
                 errors.append("出發時間要晚於現在（TDX 不收過去的時間）")
             if errors:
@@ -362,6 +371,9 @@ def main():
                 except ApiError as e:
                     st.session_state.pop("result", None)
                     st.session_state["error"] = e
+        has_output = st.session_state.get("error") or st.session_state.get("result")
+        if has_output and st.session_state.get("result_inputs") != inputs:
+            st.warning("條件已變更，下面是上一次查詢的結果。請重新按「開始推薦」。", icon="🔄")
         if st.session_state.get("error"):
             e = st.session_state["error"]
             st.error(e.message, icon="🚫")

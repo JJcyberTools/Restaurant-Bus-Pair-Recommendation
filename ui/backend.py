@@ -114,8 +114,13 @@ def _route(route, item, meal_min):
         return None
     secs = []
     last = len(route["sections"]) - 1
+    prev_end = route["depart"]
     for i, s in enumerate(route["sections"]):
+        # API 沒有候車時間：用「這段出發 − 上一段抵達」算，帶秒數相減後才四捨五入
+        gap = datetime.fromisoformat(s["depart"]) - datetime.fromisoformat(prev_end)
+        prev_end = s["arrive"]
         secs.append({
+            "wait_min": max(0, round(gap.total_seconds() / 60)),
             "type": s["type"], "minutes": s["minutes"], "start": _hhmm(s["depart"]), "end": _hhmm(s["arrive"]),
             # 出發地與餐廳在 API 裡是 null，由 UI 補名稱
             "from": s.get("from") or ("出發地" if i == 0 else None),
