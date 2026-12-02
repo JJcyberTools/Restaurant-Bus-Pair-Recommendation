@@ -1,0 +1,9 @@
+{
+  "framework": "fastapi",
+  "functions": {
+    "app.py": {
+      "includeFiles": "{api/demo.html,prototype/**,tdx/samples/**,config.toml,settings.py}",
+      "maxDuration": 60
+    }
+  }
+}
