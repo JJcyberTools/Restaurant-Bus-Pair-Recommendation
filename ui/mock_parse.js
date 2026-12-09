@@ -1,0 +1,140 @@
+// mock 版的 /parse：用簡單規則解析一句話，開發畫面時不耗 Gemini 額度。
+// 回傳格式、補問文字照 prototype/parse.py 的 finish()。只認得常見說法，
+// 不代表真的 Gemini 能力；認不出來的欄位會變成補問。
+// 和 parse.py 不同的地方（真的 /parse 目前沒有）：
+//   - 沒說幾個人時預設 1 人，不追問
+//   - 只說「解決晚餐」這類話也算有情境
+
+const CONTEXTS = ["朋友聚餐", "家庭聚餐", "約會", "慶生", "聚餐", "商務", "一個人", "古早味", "火鍋", "牛排",
+  "水餃", "甜點", "拉麵", "火星料理"];
+const MEALS = ["早午餐", "早餐", "午餐", "晚餐", "宵夜", "消夜"]; // 沒有特定場合時，用用餐時段當情境
+const CASUAL = /吃飯|吃個飯|隨便吃|簡單吃|解決.{0,2}一餐|填飽肚子/;
+const PLACES = ["臺中車站", "台中車站", "勤美", "審計新村", "一中街", "逢甲"];
+const WEEK = "一二三四五六日";
+const DIGITS = { 一: 1, 二: 2, 兩: 2, 三: 3, 四: 4, 五: 5, 六: 6, 七: 7, 八: 8, 九: 9 };
+const UNITS = { 十: 10, 百: 100, 千: 1000 };
+const NUM = "(?:\\d+|[一二兩三四五六七八九十百千]+)";
+
+const pad = (n) => String(n).padStart(2, "0");
+const ymd = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+const md = (d) => `${pad(d.getMonth() + 1)}/${pad(d.getDate())}`;
+const weekday = (d) => (d.getDay() + 6) % 7; // 0 = 週一
+const dayOnly = (d) => new Date(d.getFullYear(), d.getMonth(), d.getDate());
+const addDays = (d, n) => new Date(d.getFullYear(), d.getMonth(), d.getDate() + n);
+
+// 阿拉伯或中文數字 → 整數。支援「一千五」（=1500）、「十二」、「六百」。
+function toNumber(s) {
+  if (/^\d+$/.test(s)) return Number(s);
+  let total = 0, digit = 0, lastUnit = 1;
+  for (const ch of s) {
+    if (ch in DIGITS) {
+      digit = DIGITS[ch];
+    } else {
+      total += (digit || 1) * UNITS[ch];
+      digit = 0;
+      lastUnit = UNITS[ch];
+    }
+  }
+  // 「一千五」的「五」是 500；「十二」的「二」是 2
+  return total + digit * (lastUnit >= 100 ? lastUnit / 10 : 1);
+}
+
+// 取最後一次出現：補問的回答接在原句後面，以後說的為準。
+function last(pattern, text, flags = "") {
+  const found = [...text.matchAll(new RegExp(pattern, "g" + flags))];
+  return found.length ? found[found.length - 1] : null;
+}
+
+function parseDate(text, now) {
+  const m = last("今天|今晚|明天|明晚|後天|(\\d{1,2})[/月](\\d{1,2})[日號]?|(?:週|星期|禮拜)([一二三四五六日天])", text);
+  if (!m) return null;
+  if (m[1]) {
+    const month = Number(m[1]) - 1, day = Number(m[2]);
+    const d = new Date(now.getFullYear(), month, day);
+    if (d.getMonth() !== month || d.getDate() !== day) return null;
+    return d >= dayOnly(now) ? d : new Date(now.getFullYear() + 1, month, day);
+  }
+  if (m[3]) {
+    const target = WEEK.indexOf(m[3] === "天" ? "日" : m[3]);
+    return addDays(now, (target - weekday(now) + 7) % 7);
+  }
+  return addDays(now, { 今: 0, 明: 1, 後: 2 }[m[0][0]]);
+}
+
+function parseTime(text) {
+  let h, mi;
+  let m = last("(\\d{1,2})[:：](\\d{2})", text);
+  if (m) {
+    h = Number(m[1]);
+    mi = Number(m[2]);
+  } else {
+    m = last(`(${NUM})\\s*[點时時](半)?`, text);
+    if (!m) return null;
+    h = toNumber(m[1]);
+    mi = m[2] ? 30 : 0;
+  }
+  if ((h < 12 && /晚|下午|傍晚/.test(text)) || (h < 3 && text.includes("中午")) || (h < 4 && text.includes("午餐"))) h += 12;
+  return h < 24 && mi < 60 ? [h, mi] : null;
+}
+
+export function mockParse(text, now = new Date()) {
+  const request = {}, questions = [], notes = [];
+  const ask = (field, question) => questions.push({ field, question });
+
+  // 情境：取最後出現的；同一位置結束時取較長的詞
+  // 「去聚餐，一個人 500 元」的「一個人」是在講預算人數，不是場合：後面緊接金額時不當情境
+  const isOccasion = (c) => c !== "一個人" || !/一個人\s*[，,]?\s*(\d|[一二兩三四五六七八九十]+[百千元塊])/.test(text);
+  const found = CONTEXTS.filter((c) => text.includes(c) && isOccasion(c))
+    .map((c) => ({ end: text.lastIndexOf(c) + c.length, c }))
+    .sort((a, b) => a.end - b.end || a.c.length - b.c.length);
+  const mealWord = MEALS.find((w) => text.includes(w)) || (CASUAL.test(text) ? "吃飯" : null);
+  if (found.length) request.context = found[found.length - 1].c;
+  else if (mealWord) {
+    request.context = mealWord;
+    notes.push(`沒有指定場合或料理，用「${mealWord}」查詢；目前後端是比對評論字詞，可能查不到，可在「修改條件」換成想吃的料理`);
+  } else ask("context", "想吃什麼或什麼場合？例如 慶生、約會、火鍋、古早味");
+
+  let m = last(`(${NUM})\\s*(?:個人|位|人)(?!均)`, text);
+  let people = m ? toNumber(m[1]) : null;
+  if (people === null && /女友|男友|女朋友|男朋友|老婆|老公/.test(text)) people = 2;
+
+  m = last(`(?:預算|每人|一人|人均|總共)[^\\d一二兩三四五六七八九十百千]{0,4}(${NUM})|(${NUM})\\s*(?:元|塊|以內|以下|左右)`, text);
+  let amount = m ? toNumber(m[1] || m[2]) : null;
+  if (amount === null) { // 回答補問時常只打數字
+    m = last("^\\s*(\\d{2,6})\\s*$", text, "m");
+    amount = m ? Number(m[1]) : null;
+  }
+  const per = /每人|一人|人均|每個人|一個人(?!.*總共)/.test(text);
+  const group = /總共|一共|合計|[兩二三四五六七八九十\d]+\s*(?:個人|人)(?:的)?預算/.test(text);
+  if (!amount) ask("budget", "每人預算大概多少元？");
+  else if (per) request.budget = amount;
+  else if (people === null) {
+    request.budget = amount;
+    notes.push(`沒說幾個人，預設 1 人：每人 ${amount} 元（多人的話請在「修改條件」改成整團並填人數）`);
+  } else if (people === 1) request.budget = amount;
+  else if (group) {
+    request.budget = Math.floor(amount / people);
+    notes.push(`預算 ${amount} 元是 ${people} 人總共，換算每人 ${request.budget} 元`);
+  } else ask("budget", `預算 ${amount} 元是每人還是總共？`);
+
+  const d = parseDate(text, now), t = parseTime(text);
+  const clock = t && `${pad(t[0])}:${pad(t[1])}`;
+  if (d && t) {
+    const depart = new Date(d.getFullYear(), d.getMonth(), d.getDate(), t[0], t[1]);
+    if (depart <= now) ask("depart", `${md(depart)} ${clock} 已經過了，要哪一天幾點出發？`);
+    else request.depart = `${ymd(d)}T${clock}`;
+  } else if (d) ask("depart", `${md(d)}（週${WEEK[weekday(d)]}）幾點出發？`);
+  else if (t) ask("depart", `哪一天 ${clock} 出發？今天、明天，或其他日期？`);
+  else ask("depart", "哪一天幾點出發？");
+
+  m = last(`吃\\s*(${NUM})\\s*(小時|分)`, text);
+  if (m) {
+    const meal = toNumber(m[1]) * (m[2] === "小時" ? 60 : 1);
+    if (meal >= 10 && meal <= 300) request.meal_min = meal;
+  }
+
+  const origin = PLACES.find((p) => text.includes(p)) || null;
+  if (origin) notes.push(`你提到從「${origin}」出發，請在出發地確認位置`);
+
+  return { request, people, origin_text: origin, questions, ready: questions.length === 0, notes };
+}

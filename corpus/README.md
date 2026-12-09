@@ -8,7 +8,7 @@
 | 2 | `2_餐廳抽取.ipynb` | Gemini 抽餐廳／情境片段／價格 → 程式查核 → 人工審核 → `restaurants.json` | `GEMINI_API_KEY`、TDX 金鑰 |
 | — | `places.py` | 說明欄解析營業時間與地址、TDX 地址轉座標（給步驟 2 用） | |
 
-金鑰放 repo 根目錄 `.env`（範本 `.env.example`），模型名稱在 `config.toml` 的 `[llm]`。
+金鑰放 repo 根目錄 `.env`（範本 `.env.example`），模型名稱在 `config.toml` 的 `[gemini]`（可用 `.env` 的 `GEMINI_MODEL` 覆寫）。
 
 產出接到原型：
 
