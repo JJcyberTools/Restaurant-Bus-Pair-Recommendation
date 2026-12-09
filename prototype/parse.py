@@ -143,7 +143,7 @@ def gemini_error(e):
 
 
 def gemini_json(system, prompt, schema):
-    """呼叫 Gemini 並照 schema（Pydantic 模型）回傳 JSON；忙線（503）、每分鐘額度（429）等一下重試，其他錯誤直接丟出。
+    """呼叫 Gemini 並照 schema（Pydantic 模型）回傳 JSON；重試與換備援模型見 call_with_fallback。
     parse.py 與 explain.py 共用。"""
     import time
     from google import genai
@@ -155,14 +155,36 @@ def gemini_json(system, prompt, schema):
         response_mime_type="application/json",
         response_schema=schema,
     )
-    for attempt in range(4):   # 每日額度用完（PerDay）重試沒用
-        try:
-            resp = client.models.generate_content(model=setting("llm", "model"), contents=prompt, config=config)
-            return schema.model_validate_json(resp.text)
-        except Exception as e:
-            if attempt == 3 or "PerDay" in str(e) or not any(c in str(e) for c in ("503", "429", "UNAVAILABLE")):
-                raise
-            time.sleep(2 ** attempt * 2)
+
+    def call(model):
+        resp = client.models.generate_content(model=model, contents=prompt, config=config)
+        return schema.model_validate_json(resp.text)
+
+    models = gemini_models({k: setting("gemini", k) for k in ("model", "fallback_model")})
+    return call_with_fallback(call, models, time.sleep)
+
+
+def gemini_models(cfg):
+    """主模型在前、備援模型在後；備援沒設或和主模型相同就只用主模型。設定見 config.toml [gemini]，可用 .env 的 GEMINI_MODEL、GEMINI_FALLBACK_MODEL 覆寫。"""
+    return [cfg["model"]] + ([cfg["fallback_model"]] if cfg["fallback_model"] not in ("", cfg["model"]) else [])
+
+
+def call_with_fallback(call, models, sleep):
+    """依序試每個模型：忙線（503）、每分鐘額度（429）等一下重試，重試完或每日額度用完（PerDay）就換下一個模型；其他錯誤直接丟出。"""
+    for i, model in enumerate(models):
+        last_model = i == len(models) - 1
+        for attempt in range(4):
+            try:
+                return call(model)
+            except Exception as e:
+                busy = any(c in str(e) for c in ("503", "429", "UNAVAILABLE"))
+                if not busy:
+                    raise
+                if "PerDay" in str(e) or attempt == 3:
+                    if last_model:
+                        raise
+                    break
+                sleep(2 ** attempt * 2)
 
 
 def parse(text, now=None):
@@ -203,6 +225,30 @@ def selftest():
     # 出發地只提醒，不放進 request
     r = finish(full.model_copy(update={"origin_text": "臺中車站"}), text, now)
     assert "origin" not in r["request"] and "臺中車站" in r["notes"][-1]
+
+    # 模型選擇：主模型忙線或額度用完 → 改用備援模型；其他錯誤不換模型
+    def fake(fails):
+        calls = []
+        def call(model):
+            calls.append(model)
+            if model in fails:
+                raise RuntimeError(fails[model])
+            return model
+        return call, calls
+    no_sleep = lambda s: None
+    call, calls = fake({"main": "503 UNAVAILABLE"})
+    assert call_with_fallback(call, ["main", "backup"], no_sleep) == "backup" and calls == ["main"] * 4 + ["backup"]
+    call, calls = fake({"main": "429 GenerateRequestsPerDay"})
+    assert call_with_fallback(call, ["main", "backup"], no_sleep) == "backup" and calls == ["main", "backup"]
+    call, calls = fake({"main": "400 INVALID_ARGUMENT"})
+    try:
+        call_with_fallback(call, ["main", "backup"], no_sleep)
+        raise AssertionError("400 不該換模型")
+    except RuntimeError:
+        assert calls == ["main"]
+    assert gemini_models({"model": "a", "fallback_model": ""}) == ["a"]
+    assert gemini_models({"model": "a", "fallback_model": "a"}) == ["a"]
+    assert gemini_models({"model": "a", "fallback_model": "b"}) == ["a", "b"]
     print("parse selftest ok")
 
 
