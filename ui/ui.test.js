@@ -109,3 +109,8 @@ test("門牌查不到時退而查路段，並標示是近似位置", async () =>
   await searchPlaces("臺中市西區公益路68號", { fetchFn, interval: 0 });
   assert.equal(asked.length, 3); // 查過的不重打
 });
+
+test("「一個人500元」的一個人是預算人數，不是用餐場合", () => {
+  assert.equal(mockParse("後天晚上六點半從勤美出發去聚餐，一個人500元", now).request.context, "聚餐");
+  assert.equal(mockParse("今天晚上一個人吃飯，預算最多三百", now).request.context, "一個人"); // 單純說一個人吃飯仍是場合
+});
