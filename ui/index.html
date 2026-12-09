@@ -19,7 +19,7 @@
 <body>
 <div class="layout">
   <aside>
-    <details id="dev" open>
+    <details id="dev">
       <summary>開發用</summary>
       <label class="inline"><input id="demo" type="checkbox"> <strong>Demo 模式</strong></label>
       <p class="meta">用預存資料，不呼叫任何服務</p>
@@ -65,7 +65,7 @@
           <label>預存的例句<select id="demoPick"></select></label>
         </div>
         <label for="sentence">一句話描述需求</label>
-        <textarea id="sentence" rows="3" placeholder="例如：明天晚上七點跟女友慶生，兩個人預算一千五"></textarea>
+        <textarea id="sentence" rows="3" placeholder="例如：明天晚上七點跟女友慶生，兩個人預算一千五（Enter 解析，Shift+Enter 換行）"></textarea>
         <button id="parseBtn" type="button" class="wide">解析</button>
         <p id="parseHint" class="meta">目前是 mock 解析（簡單規則，不呼叫 Gemini），只認得常見說法。</p>
         <div id="parseOut" aria-live="polite"></div>

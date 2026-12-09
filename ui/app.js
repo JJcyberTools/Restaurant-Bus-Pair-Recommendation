@@ -78,6 +78,7 @@ async function runParse() {
 }
 
 function startParse() {
+  if ($("parseBtn").disabled) return; // 解析中再按 Enter 不重複送
   parsed = null;
   answers = [];
   runParse();
@@ -164,7 +165,7 @@ function refresh() {
   $("liveSettings").hidden = demoOn;
   $("demoBox").hidden = !demoOn;
   // $("searchBox").hidden = demoOn; // Demo 的出發地固定，且不呼叫外部服務
-  $("parseHint").hidden = demoOn || checked("parseSource") !== "mock";
+  $("parseHint").hidden = demoOn || checked("parseSource") !== "mock" || !$("dev").open; // 開發說明，展示時不顯示
   $("summary").replaceChildren(el("strong", {}, "目前條件"), `：${summaryText(readQuery())}`);
   renderQuestion();
   $("stale").hidden = shownInputs === null || shownInputs === signature();
@@ -359,7 +360,8 @@ function rejectedCard(item) {
 function resultView(res) {
   const top = [
     ...res.notes.map((n) => note(`ℹ️ ${n}`)),
-    res.derived && el("p", { class: "meta" }, `（開發提醒：此為推導樣本，非實測。${res.derived}）`),
+    // 開發提醒只在打開「開發用」面板時顯示，展示時不會出現
+    res.derived && $("dev").open && el("p", { class: "meta" }, `（開發提醒：此為推導樣本，非實測。${res.derived}）`),
   ];
   if (res.status === "no_candidates") return [...top, note(res.empty_reason || "沒有情境相符的餐廳。", "warn")];
   const { recommended: rec, uncertain: unc, rejected: rej } = res.groups;
@@ -452,6 +454,7 @@ async function submit() {
   shownInputs = null;
   $("submitBtn").disabled = true;
   show(el("p", { class: "meta" }, "正在查詢…（真的查 TDX 時每家店約 13 秒）"));
+  $("result").scrollIntoView({ behavior: "smooth", block: "start" }); // 結果在畫面下方時自動捲過去
   try {
     const result = await getRecommendations(query, { ...options, mock, demo });
     const label = options.source === "demo" &&
@@ -491,11 +494,19 @@ async function main() {
   for (const name of Object.keys(PRESETS)) $("preset").append(el("option", { value: name }, name));
   $("parseBtn").onclick = startParse;
   $("answerBtn").onclick = answer;
+  $("sentence").onkeydown = (e) => {
+    // Enter 解析、Shift+Enter 換行；isComposing：中文輸入法選字的 Enter 不算
+    if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
+      e.preventDefault();
+      startParse();
+    }
+  };
   $("answer").onkeydown = (e) => {
     if (e.key === "Enter" && !e.isComposing) answer(); // isComposing：中文輸入法選字的 Enter 不算
   };
   $("form").onsubmit = (e) => e.preventDefault();
   $("demo").onchange = toggleDemo;
+  $("dev").ontoggle = refresh;
   $("demoPick").onchange = pickDemoSentence;
   $("submitBtn").onclick = submit;
   $("locateBtn").onclick = () => locate(true);
@@ -525,7 +536,9 @@ async function main() {
   } catch (e) {
     show(note(`讀不到 mock_result.json：${e.message}`, "error"));
   }
-  if ($("demo").checked) toggleDemo(); // 瀏覽器重新整理時可能保留勾選
+  // 網址加 ?demo 直接進入 Demo 模式（展示用）；瀏覽器重新整理時也可能保留勾選
+  if (new URLSearchParams(location.search).has("demo")) $("demo").checked = true;
+  if ($("demo").checked) toggleDemo();
 }
 
 main();
