@@ -1,0 +1,11 @@
+corpus/
+prototype/
+ui/
+tdx/
+settings.py
+latex_doc/
+Proposal doc/
+offline-data/raw/
+offline-data/food_experience/
+.env
+.env.*

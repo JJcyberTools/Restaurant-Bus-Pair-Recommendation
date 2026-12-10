@@ -1,9 +1,10 @@
 {
   "framework": "fastapi",
+  "fluid": true,
   "functions": {
     "app.py": {
-      "includeFiles": "{ui/**,api/demo.html,prototype/**,tdx/samples/**,config.toml,settings.py}",
-      "maxDuration": 60
+      "includeFiles": "{web/**,api/core/**,api/tdx/**,api/demo.html,api/settings.py,offline-data/restaurants.json,config.toml}",
+      "maxDuration": 300
     }
   }
 }

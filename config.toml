@@ -1,28 +1,60 @@
-# 一般設定與預設值（進 git，大家共用）。
-# 機密（金鑰）不要寫在這裡，放 .env；部署時可用環境變數覆寫，例如 DEFAULTS_MEAL_MIN=120。
+# 呼叫 API 時傳的參數與演算法參數（進 git，大家共用）。
+# 金鑰和系統本身的設定（mock 開關、後端位址、主機、埠）放 .env，範本見 .env.example。
+# 部署時可用環境變數臨時覆寫，例如 DEFAULTS_MEAL_MIN=120。
 
 [tdx]
 token_url = "https://tdx.transportdata.tw/auth/realms/TDXConnect/protocol/openid-connect/token"
 api_url = "https://tdx.transportdata.tw/api"
 request_interval_sec = 13   # 免費方案每分鐘 5 次
+retry_earlier_min = 10      # TDX 回的班次全都趕不上訂位時間時，提早幾分鐘再問一次
 
 [defaults]
 meal_min = 90   # 使用者沒給用餐時長時的假設值（輸出要標示為假設）
 walk_min = 10   # 單段步行上限（分）
 recall_k = 5    # 情境召回幾家
-max_travel_min = 180  # 粗篩假設的最長車程（分）：出發後這段時間內到店都來不及用餐的店，不查公車就判不通過
-max_results = 3 # 最多推薦幾家
+max_results = 5 # 最多推薦幾家
+boarding_buffer_min = 2   # 式 4.1 上車緩衝（分）；暫定，O008
+transfer_buffer_min = 3   # 式 4.2 轉乘緩衝（分）；暫定，O008
+wait_max_min = 20         # 式 4.1 候車上限 W_max（分，從可上車時刻起算，O004）；暫定
+time_slack_min = 20       # 營業時間抓大約：開店前到或打烊後才吃完，這麼多分鐘內仍算通過
+late_max_min = 5          # 最多比訂位時間晚到幾分鐘，超過就排除
+max_transfers = 2         # 轉乘次數上限 N_max；暫定
+realtime_horizon_min = 60 # 出發時間在這之內才查 N1 即時到站，否則用表定發車；暫定
+recheck_routes = 10       # 查即時交通時，向 TDX 要幾條搭法（實測要 10 條約回 5 條）
 
-[gemini]   # corpus/2_餐廳抽取.ipynb 與 prototype/parse.py、explain.py 用；金鑰 GEMINI_API_KEY 放 .env
+[gemini]   # offline-data/2_餐廳抽取.ipynb 與 api/core/parse.py、explain.py 用；金鑰 GEMINI_API_KEY 放 .env
 model = "gemini-3.5-flash-lite"            # 可用 .env 的 GEMINI_MODEL 覆寫
 fallback_model = "gemini-3.1-flash-lite"   # 主模型忙線或額度用完時改用；GEMINI_FALLBACK_MODEL 覆寫，留空表示不用備援
 
-[api]
-host = "127.0.0.1"   # 部署（例如 AWS）時用環境變數 API_HOST=0.0.0.0 覆寫
-port = 8000
-
-[retrieval]   # 情境召回（prototype/retrieve.py；RQ1 比較用，O005 未定案）
+[retrieval]   # 情境召回（api/core/retrieve.py；RQ1 比較用，O005 未定案）
 method = "bm25"              # bigram／bm25／vector／hybrid
 embed_model = "gemini-embedding-001"
 hybrid_weight = 0.5          # hybrid = w·bm25 + (1−w)·vector
 min_cos = 0.70               # vector 進候選的餘弦門檻；embedding-001 在 12 家語料上看的（無關的約 0.60–0.68），語料擴充後要重調
+
+[ranking]   # 式 4.4 排序（api/core/proto.py score）；全部是暫定值，正式測試前凍結（O006）
+w_sem = 0.5            # 情境相關性（召回分數 0–1）加分
+w_food = 0.1           # 餐費：價格區間中點 ÷ 每人預算
+w_walk = 0.15          # 步行總分鐘 ÷ walk_scale_min
+w_wait = 0.1           # 候車總分鐘 ÷ wait_scale_min
+w_ride_transfer = 0.15 # 0.5·(乘車分鐘 ÷ ride_scale_min) + 0.5·(轉乘次數 ÷ transfer_scale)
+walk_scale_min = 30    # 各負擔的固定尺度，超過夾到 1；不依候選集縮放（DESIGN §9）
+wait_scale_min = 30
+ride_scale_min = 60
+transfer_scale = 2
+
+[agent]   # 選餐 agent（api/core/agent.py，D019）；暫定值
+max_steps = 12     # 一次查詢最多幾次工具呼叫，超過就停下來回傳目前已查證的結果
+per_round = 5      # 每輪 agent 挑幾家候選查公車（每家約 13 秒）
+bold_per_round = 2 # 其中幾家是大膽的選擇，其餘保守（只用在 LLM 自己挑店時）
+max_checks = 15    # 一次查詢最多查幾家公車（3 輪 × 5 家；TDX 免費方案每分鐘 5 次）
+max_rounds = 3     # 查核最多幾輪：一輪沒有店通過才從候選換下一批；使用者同意改需求後重算
+planner = "llm"    # 畫面呼叫 /agent 時傳的規劃器：llm（Gemini 決定下一步）／rule（固定策略，不用 Gemini）
+
+[here]   # 查店家資料（HERE Geocoding & Search）：補影片語料缺的營業時間、座標、地址；金鑰 HERE_API_KEY 在 .env
+base_url = "https://discover.search.hereapi.com/v1"
+lang = "zh-TW"
+limit = 5
+near_radius_m = 1000                    # 影片語料有座標時，在附近多大範圍找
+city_circle = "24.15,120.67;r=30000"    # 沒有座標時的搜尋範圍（臺中市）
+match_max_m = 500                       # 和影片座標相距多遠以內才算同一家
