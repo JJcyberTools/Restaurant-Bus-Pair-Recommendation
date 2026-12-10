@@ -476,6 +476,10 @@ def run_agent(session_id):
     try:
         out = s.run(llm)
     except Exception as e:
+        # Log only the exception type and frame locations, never request contents or credentials.
+        import traceback
+        frames = " > ".join(f"{Path(x.filename).name}:{x.lineno}:{x.name}" for x in traceback.extract_tb(e.__traceback__))
+        print(f"agent failure {type(e).__name__}: {frames}", file=sys.stderr, flush=True)
         return JSONResponse({"error": f"agent 執行失敗（{parser.gemini_error(e)}），可改用固定流程 /recommend"}, status_code=502)
     return agent_json(session_id, s, out, offline)
 

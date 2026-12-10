@@ -200,7 +200,9 @@ def eta_fetcher(call=tdx_get, now=datetime.now):
         if depart - now() > timedelta(minutes=setting("defaults", "realtime_horizon_min")):
             return None
         if route_name not in cache:
-            status, text = call(f"/basic/v2/Bus/EstimatedTimeOfArrival/City/Taichung/{route_name}")
+            from urllib.parse import quote
+            route_segment = quote(str(route_name), safe="")
+            status, text = call(f"/basic/v2/Bus/EstimatedTimeOfArrival/City/Taichung/{route_segment}")
             cache[route_name] = json.loads(text) if status == 200 else []
         return cache[route_name]
     return get
