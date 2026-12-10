@@ -11,6 +11,8 @@ from fastapi import HTTPException
 from fastapi.responses import FileResponse, JSONResponse
 from api import settings as deployment_settings
 sys.modules['settings'] = deployment_settings
+from api.tdx import tdx as deployment_tdx
+sys.modules['tdx'] = deployment_tdx
 from api.server import app
 from api.settings import setting
 

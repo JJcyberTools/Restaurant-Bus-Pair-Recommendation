@@ -1,7 +1,7 @@
 corpus/
 prototype/
 ui/
-tdx/
+/tdx/
 /settings.py
 latex_doc/
 Proposal doc/

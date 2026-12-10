@@ -68,7 +68,7 @@ export function chatTarget({ agentAsking, pendingQuestion }) {
 }
 
 /** 追問時 AI 先給的建議答案（使用者按「是」才用，D007 不自行代答）。回傳的文字會接回原句重新解析。 */
-export function suggestAnswer(question, sentence = "") {
+export function suggestAnswer(question, sentence = "", now = new Date()) {
   const q = question.question;
   // 依句子裡的時段給時刻；都沒提就當晚餐
   const period = [[/早上|早餐|上午/, "早上九點"], [/中午|午餐|午飯/, "中午十二點"], [/下午|下午茶/, "下午三點"]]
@@ -82,6 +82,15 @@ export function suggestAnswer(question, sentence = "") {
       return "聚餐";
     case "dine_at":
       if (q.includes("已經過了") || !/\d+\/\d+/.test(q) && !/\d+:\d+/.test(q)) return `明天${period}`;
+      const date = q.match(/(\d{1,2})\/(\d{1,2})/);
+      const hour = {"早上九點": 9, "中午十二點": 12, "下午三點": 15, "晚上七點": 19}[period];
+      if (date && Number(date[1]) === now.getMonth() + 1 && Number(date[2]) === now.getDate()
+          && new Date(now.getFullYear(), now.getMonth(), now.getDate(), hour) <= now) {
+        // Do not change the requested date without confirmation; offer a future time today.
+        const next = new Date(now.getTime() + 60 * 60000);
+        if (next.getDate() === now.getDate()) return `今天${String(next.getHours()).padStart(2, "0")}:${String(next.getMinutes()).padStart(2, "0")}`;
+        return `明天${period}`;
+      }
       if (/\d+:\d+/.test(q) && !/\d+\/\d+/.test(q)) return "明天";
       return period;
     default:

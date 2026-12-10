@@ -675,3 +675,21 @@ test("路線寫出建議幾點出發、訂位幾點；早到的話從訂位時�
   assert.equal(routeLine({ start: "18:32", arrive: "18:53", dine: "19:00" }), "建議 18:32 出發，18:53 到（訂位 19:00）");
   assert.equal(routeLine({ start: "18:32", arrive: "18:53", dine: null }), "18:32 出發，18:53 到");
 });
+
+test("deployment: AI date survives time-only answer and past noon is not repeated", async () => {
+  const { followUp, withSuggestions } = await import("./mock_parse.js");
+  const now = new Date(2026, 11, 10, 12, 49);
+  const ai = {request: {context: "午餐", budget: 100}, questions: [
+    {field: "dine_at", question: "12/10（週四）幾點用餐？", suggestion: "中午十二點"}
+  ], notes: []};
+  const first = withSuggestions(ai, "午餐，每人100元", now);
+  assert.notEqual(first.questions[0].suggestion, "中午十二點");
+  const past = followUp(ai, "午餐，每人100元\n中午十二點", now);
+  assert.match(past.questions[0].question, /已經過了/);
+  assert.notEqual(past.questions[0].suggestion, "中午十二點");
+  const ready = followUp(first, "午餐，每人100元\n" + first.questions[0].suggestion, now);
+  assert.equal(ready.ready, true);
+  assert.ok(new Date(ready.request.dine_at) > now);
+  const manual = followUp(ai, "午餐，每人100元\n下午一點半", now);
+  assert.equal(manual.request.dine_at, "2026-12-10T13:30");
+});

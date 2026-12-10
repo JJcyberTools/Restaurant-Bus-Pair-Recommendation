@@ -64,25 +64,24 @@ function parseDate(text, now) {
 }
 
 function parseTime(text) {
-  let h, mi;
-  let m = last("(\\d{1,2})[:：](\\d{2})", text);
-  if (m) {
-    h = Number(m[1]);
-    mi = Number(m[2]);
-  } else {
-    m = last(`(${NUM})\\s*[點时時](半)?`, text);
-    if (!m) return null;
-    h = toNumber(m[1]);
-    mi = m[2] ? 30 : 0;
-  }
-  if ((h < 12 && /晚|下午|傍晚/.test(text)) || (h < 3 && text.includes("中午")) || (h < 4 && text.includes("午餐"))) h += 12;
-  return h < 24 && mi < 60 ? [h, mi] : null;
+  const pattern = `(\\d{1,2})[:：](\\d{2})|(${NUM})\\s*[點点时時](半)?`;
+  const m = last(pattern, text);
+  if (!m) return null;
+  let h = m[1] ? Number(m[1]) : toNumber(m[3]);
+  const mi = m[1] ? Number(m[2]) : m[4] ? 30 : 0;
+  // An explicit period next to the latest clock wins over earlier meal words.
+  const prefix = text.slice(0, m.index);
+  const line = prefix.slice(prefix.lastIndexOf("\n") + 1);
+  const period = last("早上|上午|凌晨|早餐|中午|午餐|午飯|下午|傍晚|晚上|晚餐|今晚|明晚", line);
+  const scope = period ? period[0] : (m[1] ? "" : text);
+  if ((h < 12 && /晚|下午|傍晚/.test(scope)) || (h < 3 && scope.includes("中午")) || (h < 4 && scope.includes("午餐"))) h += 12;
+  return h >= 0 && h < 24 && mi >= 0 && mi < 60 ? [h, mi] : null;
 }
 
 export function mockParse(text, now = new Date()) {
   const request = {}, questions = [], notes = [];
   // 建議答案：API 由 Gemini 依語境給；mock 不呼叫 AI，用固定規則代替（suggestAnswer）
-  const ask = (field, question) => questions.push({ field, question, suggestion: suggestAnswer({ field, question }, text) });
+  const ask = (field, question) => questions.push({ field, question, suggestion: suggestAnswer({ field, question }, text, now) });
 
   // 情境：有追問時取最後一行說的
   // 「去聚餐，一個人 500 元」的「一個人」是在講預算人數，不是場合：後面緊接金額時不當情境
@@ -150,15 +149,33 @@ const FIELD_OF = { context: "context", budget: "budget", people: "budget", dine_
  *  ai 是第一次 /parse 的結果；text 是原句加上各次回答。AI 解析到的欄位保留，只用規則補缺的欄位，
  *  補問與建議答案也由規則產生。 */
 export function followUp(ai, text, now = new Date()) {
-  const rule = mockParse(text, now);
+  const dateQuestion = ai.questions.find((q) => q.field === "dine_at");
+  const known = dateQuestion?.question.match(/(\d{1,2})\/(\d{1,2})/);
+  // An AI question such as 12/10（週四）幾點用餐？ already specifies the date.
+  // Retain it if the user's text does not itself contain a recognizable date.
+  const dateHint = known && !parseDate(text, now) ? `${known[1]}/${known[2]}\n` : "";
+  const rule = mockParse(dateHint + text, now);
   const request = { ...rule.request, ...ai.request };
-  const fromAi = (q) => ai.questions.find((a) => a.field === q.field) || q;   // 沿用 AI 一開始的問題與預測答案
+  const fromAi = (q) => q.field === "dine_at" ? q : ai.questions.find((a) => a.field === q.field) || q; // 時間補問必須反映最新驗證結果
   const questions = rule.questions.filter((q) => !(FIELD_OF[q.field] in request)).map(fromAi);
   return { ...ai, request, questions, ready: questions.length === 0, notes: ai.notes };
 }
 
 /** 第一次解析後，每個補問都要有預測答案：AI 沒給（或給的是問句被濾掉）就由程式依原句補上。 */
-export function withSuggestions(parsed, sentence) {
-  const questions = parsed.questions.map((q) => (q.suggestion ? q : { ...q, suggestion: suggestAnswer(q, sentence) || undefined }));
+export function withSuggestions(parsed, sentence, now = new Date()) {
+  const questions = parsed.questions.map((q) => {
+    if (q.field === "dine_at") {
+      const dateMatch = q.question.match(/(\d{1,2})\/(\d{1,2})/);
+      const hint = dateMatch && !parseDate(sentence, now) ? `${dateMatch[1]}/${dateMatch[2]}\n` : "";
+      const suggestion = q.suggestion;
+      if (suggestion) {
+        const combined = hint + sentence + "\n" + suggestion;
+        const d = parseDate(combined, now), t = parseTime(combined);
+        if (!(d && t) || new Date(d.getFullYear(), d.getMonth(), d.getDate(), ...t) > now) return q;
+      }
+      return { ...q, suggestion: suggestAnswer(q, sentence, now) || undefined };
+    }
+    return q.suggestion ? q : { ...q, suggestion: suggestAnswer(q, sentence, now) || undefined };
+  });
   return { ...parsed, questions };
 }
