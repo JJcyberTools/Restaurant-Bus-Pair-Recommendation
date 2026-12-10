@@ -2,7 +2,7 @@ corpus/
 prototype/
 ui/
 tdx/
-settings.py
+/settings.py
 latex_doc/
 Proposal doc/
 offline-data/raw/

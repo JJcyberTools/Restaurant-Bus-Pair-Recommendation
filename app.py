@@ -1,6 +1,7 @@
 """Vercel deployment adapter for the upstream API and web frontend."""
 import os
 import time
+import sys
 from pathlib import Path
 os.environ["TZ"] = "Asia/Taipei"
 if hasattr(time, "tzset"):
@@ -8,6 +9,8 @@ if hasattr(time, "tzset"):
 
 from fastapi import HTTPException
 from fastapi.responses import FileResponse, JSONResponse
+from api import settings as deployment_settings
+sys.modules['settings'] = deployment_settings
 from api.server import app
 from api.settings import setting
 
